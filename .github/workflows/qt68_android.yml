@@ -20,7 +20,11 @@ env:
   # https://doc.qt.io/qt-6.11/android-configure-dev-environment.html
   # android/build.gradle is the template of the same Qt version.
   QT_VERSION: '6.11.3'
+  # Google Play wants 64-bit and 32-bit native code in the same bundle.
+  # QT_ARCH is the main ABI, the build of QT_ARCH_32 is added to it.
   QT_ARCH: 'android_arm64_v8a'
+  QT_ARCH_32: 'android_armv7'
+  ANDROID_ABIS: 'armeabi-v7a;arm64-v8a'
   AQT_VERSION: '3.3.0'
   JDK_VERSION: '21'
   NDK_VERSION: '27.2.12479018'
@@ -60,7 +64,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/Qt
-        key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-${{ env.QT_ARCH }}-multimedia
+        key: qt-${{ runner.os }}-${{ env.QT_VERSION }}-${{ env.QT_ARCH }}-${{ env.QT_ARCH_32 }}-multimedia
 
     # --autodesktop also installs the desktop Qt, its tools run during the build
     - name: Install Qt
@@ -70,12 +74,19 @@ jobs:
         "$RUNNER_TEMP/aqt/bin/pip" install "aqtinstall==$AQT_VERSION"
         "$RUNNER_TEMP/aqt/bin/aqt" install-qt linux android "$QT_VERSION" "$QT_ARCH" \
           -m qtmultimedia --autodesktop -O "$RUNNER_TEMP/Qt"
+        "$RUNNER_TEMP/aqt/bin/aqt" install-qt linux android "$QT_VERSION" "$QT_ARCH_32" \
+          -m qtmultimedia -O "$RUNNER_TEMP/Qt"
 
+    # QT_ANDROID_ABIS builds the app once per ABI and packs all of them
+    # into one apk / aab. QT_PATH_ANDROID_ABI_<abi> names the Qt of each ABI.
     - name: Configure
       run: |
-        chmod +x "$RUNNER_TEMP/Qt/$QT_VERSION/$QT_ARCH/bin/qt-cmake"
+        chmod +x "$RUNNER_TEMP"/Qt/$QT_VERSION/android_*/bin/qt-cmake
         "$RUNNER_TEMP/Qt/$QT_VERSION/$QT_ARCH/bin/qt-cmake" -S . -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
+          -DQT_ANDROID_ABIS="$ANDROID_ABIS" \
+          -DQT_PATH_ANDROID_ABI_arm64-v8a="$RUNNER_TEMP/Qt/$QT_VERSION/$QT_ARCH" \
+          -DQT_PATH_ANDROID_ABI_armeabi-v7a="$RUNNER_TEMP/Qt/$QT_VERSION/$QT_ARCH_32" \
           -DQT_HOST_PATH="$RUNNER_TEMP/Qt/$QT_VERSION/gcc_64" \
           -DANDROID_SDK_ROOT="$ANDROID_HOME" \
           -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$NDK_VERSION"
@@ -92,14 +103,14 @@ jobs:
           -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname "CN=misuco3 ci build"
         "$ANDROID_HOME/build-tools/$SDK_BUILD_TOOLS/apksigner" sign \
           --ks "$RUNNER_TEMP/ci.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias ci \
-          --out MISUCO3-arm64-v8a.apk \
+          --out MISUCO3-arm.apk \
           build/android-build/build/outputs/apk/release/android-build-release-unsigned.apk
 
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
-        name: MISUCO3-android-arm64-v8a
-        path: MISUCO3-arm64-v8a.apk
+        name: MISUCO3-android-arm
+        path: MISUCO3-arm.apk
         if-no-files-found: error
 
     # The app bundle is what the play store takes. It is uploaded unsigned,
@@ -108,6 +119,10 @@ jobs:
       run: |
         cmake --build build --target aab
         cp build/android-build/build/outputs/bundle/release/android-build-release.aab MISUCO3-unsigned.aab
+        unzip -l MISUCO3-unsigned.aab | grep '/lib/.*\.so$' | awk '{print $4}' | cut -d/ -f3 | sort | uniq -c
+        for abi in ${ANDROID_ABIS//;/ }; do
+          unzip -l MISUCO3-unsigned.aab | grep -q "base/lib/$abi/" || { echo "missing $abi"; exit 1; }
+        done
 
     - name: Upload AAB
       uses: actions/upload-artifact@v4

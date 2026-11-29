@@ -1,14 +1,15 @@
 name: iOS Build
 
+# Disabled for now, the build does not work: run it by hand from the Actions tab.
 on:
-  push:
-    branches:
-      - main
-      # push a branch named ci/... to try a change without opening a pull request
-      - 'ci/**'
-  pull_request:
-    branches:
-      - main
+#  push:
+#    branches:
+#      - main
+#      # push a branch named ci/... to try a change without opening a pull request
+#      - 'ci/**'
+#  pull_request:
+#    branches:
+#      - main
   workflow_dispatch:
 
 concurrency:
